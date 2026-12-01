@@ -1,0 +1,17 @@
+{
+  "name": "trace-engine-cli",
+  "version": "0.3.0",
+  "description": "Investigate saved Chrome performance traces with Trace Engine CLI.",
+  "author": {
+    "name": "Google LLC"
+  },
+  "homepage": "https://github.com/ChromeDevTools/trace-engine-cli",
+  "repository": "https://github.com/ChromeDevTools/trace-engine-cli",
+  "license": "Apache-2.0",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Trace Engine CLI",
+    "shortDescription": "Investigate saved Chrome performance traces with Trace Engine CLI.",
+    "category": "Coding"
+  }
+}
