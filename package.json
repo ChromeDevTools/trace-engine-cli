@@ -1,6 +1,6 @@
 {
   "name": "trace-engine-cli",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "CLI tool for inspecting Chromium performance traces on top of DevTools Trace Engine",
   "type": "module",
   "engines": {
