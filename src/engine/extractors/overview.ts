@@ -212,7 +212,7 @@ export function extractOverview(
         name === Name.MAJOR_GC ||
         name === Name.MINOR_GC ||
         name === Name.GC ||
-        name.toLowerCase().startsWith('v8.gc')
+        /^v8\.(gc|minorgc)/i.test(name)
       ) {
         work.gcMs += selfTimeMs;
       } else if (name === Name.RECALC_STYLE) {
@@ -240,10 +240,8 @@ export function extractOverview(
       } else if (
         name === Name.EVALUATE_SCRIPT ||
         name === Name.FUNCTION_CALL ||
-        name.startsWith(Name.COMPILE) ||
-        name === 'v8.callFunction' ||
+        /^v8\./i.test(name) ||
         name === Name.RUN_MICROTASKS ||
-        name === 'v8.run' ||
         name === Name.TIMER_FIRE ||
         name === Name.FIRE_ANIMATION_FRAME ||
         name === Name.EVENT_DISPATCH

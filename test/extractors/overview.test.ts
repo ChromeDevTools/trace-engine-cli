@@ -121,6 +121,36 @@ describe('Overview Extractor', () => {
     );
   });
 
+  test('counts V8 execution as scripting and V8 garbage collection as gc', async (t) => {
+    const fixture = path.resolve(import.meta.dirname, '../fixtures/render-kinds-trace.json');
+    const events = parseTraceJson(await readFile(fixture, 'utf8'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'trace-cli-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const nested = path.join(dir, 'nested-v8.json');
+    const v8Event = { cat: 'v8,devtools.timeline', ph: 'X', pid: 100, tid: 1, args: {} };
+    await writeFile(
+      nested,
+      JSON.stringify([
+        ...events,
+        { ...v8Event, name: 'V8.RunMicrotasks', ts: 1029100, dur: 5800 },
+        { ...v8Event, name: 'V8.Execute', ts: 1029200, dur: 5600 },
+        { ...v8Event, name: 'V8.HandleInterrupts', ts: 1029300, dur: 400 },
+        { ...v8Event, name: 'V8.GC_SCAVENGER', ts: 1030000, dur: 1000 },
+        { ...v8Event, name: 'V8.MinorGCJob.Task', ts: 1032000, dur: 1000 },
+      ]),
+    );
+
+    const b = extractOverview(await loadTraceFromFile(nested), {
+      threadId: '100:1',
+    }).mainThreadBreakdown;
+
+    assert.equal(b.scriptingMs, 4);
+    assert.equal(b.gcMs, 2);
+    assert.equal(b.interruptMs, 5);
+    assert.equal(b.systemMs, 6);
+    assert.equal(b.idleMs, 10);
+  });
+
   test('keeps a fractional window fully accounted for after rounding', async () => {
     const fixture = path.resolve(import.meta.dirname, '../fixtures/render-kinds-trace.json');
     const loaded = await loadTraceFromFile(fixture);
