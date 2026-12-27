@@ -56,6 +56,8 @@ export function extractFind(loadedTrace: LoadedTrace, options: ExtractFindOption
   }
 
   const matchedCalls: FindCallInstance[] = [];
+  const nonNestedDurationsMs: number[] = [];
+  let coveredUntilMs = -Infinity;
 
   for (const entry of mainThread.entries) {
     const startMs = microToMilli(entry.ts);
@@ -80,17 +82,20 @@ export function extractFind(loadedTrace: LoadedTrace, options: ExtractFindOption
         lineNumber: frame?.lineNumber,
         columnNumber: frame?.columnNumber,
       });
+      const endMs = startMs + durMs;
+      nonNestedDurationsMs.push(Math.max(0, endMs - Math.max(startMs, coveredUntilMs)));
+      coveredUntilMs = Math.max(coveredUntilMs, endMs);
     }
   }
 
   result.totalCalls = matchedCalls.length;
   if (matchedCalls.length > 0) {
-    let totalDur = 0;
+    let summedCallDurationMs = 0;
     for (const c of matchedCalls) {
-      totalDur += c.durationMs;
+      summedCallDurationMs += c.durationMs;
     }
-    result.totalDurationMs = round(totalDur);
-    result.avgDurationMs = round(totalDur / matchedCalls.length);
+    result.totalDurationMs = round(nonNestedDurationsMs.reduce((sum, ms) => sum + ms, 0));
+    result.avgDurationMs = round(summedCallDurationMs / matchedCalls.length);
     result.firstCallMs = matchedCalls[0].timestampMs;
     result.lastCallMs = matchedCalls[matchedCalls.length - 1].timestampMs;
     result.calls = matchedCalls.slice(0, limit);
@@ -114,10 +119,10 @@ export function extractFind(loadedTrace: LoadedTrace, options: ExtractFindOption
         let callsInInterval = 0;
         let durInInterval = 0;
 
-        for (const c of matchedCalls) {
+        for (const [index, c] of matchedCalls.entries()) {
           if (c.timestampMs >= iStart && c.timestampMs < iEnd) {
             callsInInterval++;
-            durInInterval += c.durationMs;
+            durInInterval += nonNestedDurationsMs[index];
           }
         }
 
