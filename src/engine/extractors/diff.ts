@@ -60,8 +60,15 @@ export function extractDiff(loadedTrace: LoadedTrace, options: ExtractDiffOption
   }
   const mainThreadEntries = mainThread.entries;
 
+  function describeFunction(event: (typeof mainThreadEntries)[number]) {
+    const { isFunctionCall, isProfileCall } = engine.Types.Events;
+    if (!isFunctionCall(event) && !isProfileCall(event)) return { name: event.name };
+    const frame = engine.Extras.TraceTree.eventStackFrame(event);
+    return { name: frame?.functionName || event.name, url: frame?.url || undefined };
+  }
+
   function profileWindow(range: TimeRange): {
-    map: Map<string, FnStats>;
+    map: Map<string | symbol, FnStats>;
     totalActive: number;
   } {
     const bottomUp = new engine.Extras.TraceTree.BottomUpRootNode(mainThreadEntries, {
@@ -69,31 +76,24 @@ export function extractDiff(loadedTrace: LoadedTrace, options: ExtractDiffOption
       filters: [rendererCpuFilter(loadedTrace)],
       startTime: engine.Types.Timing.Micro(milliToMicro(range.startMs)),
       endTime: engine.Types.Timing.Micro(milliToMicro(range.endMs)),
+      eventGroupIdCallback: (event) => {
+        const { name, url } = describeFunction(event);
+        return JSON.stringify([name, url]);
+      },
+      forceGroupIdCallback: true,
     });
 
-    const map = new Map<string, FnStats>();
+    const map = new Map<string | symbol, FnStats>();
     let totalActive = 0;
 
-    const children = bottomUp.children();
-    for (const node of children.values()) {
+    for (const [key, node] of bottomUp.children()) {
       if (node.selfTime <= 0) continue;
-      const frame = node.event ? engine.Extras.TraceTree.eventStackFrame(node.event) : null;
-      const fnName = frame?.functionName || node.event?.name || String(node.id) || 'Unknown';
-
-      if (fnName === '(root)' || fnName === '(idle)') continue;
+      const { name, url } = describeFunction(node.event);
+      if (name === '(root)' || name === '(idle)') continue;
 
       const selfTimeMs = microToMilli(node.selfTime);
       totalActive += selfTimeMs;
-      const existing = map.get(fnName);
-      if (existing) {
-        existing.selfTimeMs += selfTimeMs;
-      } else {
-        map.set(fnName, {
-          name: fnName,
-          url: frame?.url,
-          selfTimeMs,
-        });
-      }
+      map.set(key, { name, url, selfTimeMs });
     }
 
     return { map, totalActive };
@@ -102,13 +102,13 @@ export function extractDiff(loadedTrace: LoadedTrace, options: ExtractDiffOption
   const profA = profileWindow(windowA);
   const profB = profileWindow(windowB);
 
-  const allNames = new Set<string>([...profA.map.keys(), ...profB.map.keys()]);
+  const functions = new Map([...profA.map, ...profB.map]);
 
   const diffs: DiffEntryItem[] = [];
 
-  for (const name of allNames) {
-    const a = profA.map.get(name);
-    const b = profB.map.get(name);
+  for (const [key, { name, url }] of functions) {
+    const a = profA.map.get(key);
+    const b = profB.map.get(key);
 
     const msA = a ? round(a.selfTimeMs) : 0;
     const msB = b ? round(b.selfTimeMs) : 0;
@@ -120,7 +120,7 @@ export function extractDiff(loadedTrace: LoadedTrace, options: ExtractDiffOption
 
     diffs.push({
       functionName: name,
-      url: b?.url || a?.url,
+      url,
       selfTimeMsA: msA,
       selfTimePctA: pctA,
       selfTimeMsB: msB,

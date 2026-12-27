@@ -13,10 +13,12 @@
 // limitations under the License.
 
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test, { describe } from 'node:test';
 import { extractDiff } from '../../src/engine/extractors/diff.js';
-import { loadTraceFromFile } from '../../src/engine/loader.js';
+import { loadTraceFromFile, parseTraceJson } from '../../src/engine/loader.js';
 
 describe('Diff Extractor', () => {
   test('compares CPU self-time between two windows and computes shift deltas', async () => {
@@ -73,5 +75,86 @@ describe('Diff Extractor', () => {
     assert.equal(majorGCDiff.selfTimeMsB, 25);
     assert.ok(majorGCDiff.deltaPct > 0);
     assert.equal(majorGCDiff.deltaPct, 41.7);
+  });
+
+  test('keeps functions with the same name in different scripts apart', async (t) => {
+    const fixture = path.resolve(import.meta.dirname, '../fixtures/navigation-cwv-trace.json');
+    const events = parseTraceJson(await readFile(fixture, 'utf8'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'trace-cli-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const sameName = path.join(dir, 'same-name.json');
+    const initCall = (scriptId: string, url: string, ts: number, dur: number) => ({
+      name: 'FunctionCall',
+      cat: 'devtools.timeline',
+      ph: 'X',
+      pid: 100,
+      tid: 1,
+      ts,
+      dur,
+      args: { data: { functionName: 'init', url, scriptId, lineNumber: 1, columnNumber: 1 } },
+    });
+    await writeFile(
+      sameName,
+      JSON.stringify([
+        ...events,
+        initCall('2', 'https://example.com/first.js', 1530000, 10000),
+        initCall('3', 'https://example.com/second.js', 2490000, 5000),
+      ]),
+    );
+
+    const result = extractDiff(await loadTraceFromFile(sameName), {
+      windowA: { startMs: 1400, endMs: 1550 },
+      windowB: { startMs: 2400, endMs: 2500 },
+    });
+
+    const first = result.entries.find((e) => e.url === 'https://example.com/first.js');
+    assert.equal(first?.functionName, 'init');
+    assert.equal(first?.selfTimeMsA, 10);
+    assert.equal(first?.selfTimeMsB, 0);
+    const second = result.entries.find((e) => e.url === 'https://example.com/second.js');
+    assert.equal(second?.functionName, 'init');
+    assert.equal(second?.selfTimeMsA, 0);
+    assert.equal(second?.selfTimeMsB, 5);
+  });
+
+  test('reports layout forced by a script as layout', async (t) => {
+    const fixture = path.resolve(import.meta.dirname, '../fixtures/navigation-cwv-trace.json');
+    const events = parseTraceJson(await readFile(fixture, 'utf8'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'trace-cli-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const forcedLayout = path.join(dir, 'forced-layout.json');
+    const callFrame = {
+      functionName: 'measure',
+      url: 'https://example.com/measure.js',
+      scriptId: '2',
+      lineNumber: 1,
+      columnNumber: 1,
+    };
+    await writeFile(
+      forcedLayout,
+      JSON.stringify([
+        ...events,
+        {
+          name: 'Layout',
+          cat: 'devtools.timeline',
+          ph: 'X',
+          pid: 100,
+          tid: 1,
+          ts: 2490000,
+          dur: 5000,
+          args: { beginData: { frame: 'FRAME_0', stackTrace: [callFrame] } },
+        },
+      ]),
+    );
+
+    const result = extractDiff(await loadTraceFromFile(forcedLayout), {
+      windowA: { startMs: 2470, endMs: 2480 },
+      windowB: { startMs: 2485, endMs: 2500 },
+    });
+
+    assert.equal(result.entries.length, 1);
+    assert.equal(result.entries[0].functionName, 'Layout');
+    assert.equal(result.entries[0].url, undefined);
+    assert.equal(result.entries[0].selfTimeMsB, 5);
   });
 });
