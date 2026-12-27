@@ -14,7 +14,7 @@
 
 import { isEventInBounds, type TimeRange } from '../../utils/filter.js';
 import { microToMilli, round } from '../../utils/units.js';
-import { getRendererThread } from '../helpers.js';
+import { eventStackFrame, getRendererThread } from '../helpers.js';
 import type { LoadedTrace } from '../loader.js';
 import type { FindCallInstance, FindIntervalItem, FindResult } from '../types.js';
 
@@ -65,7 +65,7 @@ export function extractFind(loadedTrace: LoadedTrace, options: ExtractFindOption
       continue;
     }
 
-    const frame = engine.Extras.TraceTree.eventStackFrame(entry);
+    const frame = eventStackFrame(engine, entry);
     const fnName = frame?.functionName || entry.name || '';
 
     if (

@@ -101,6 +101,24 @@ export function rendererCpuFilter({ engine, parsedTrace }: LoadedTrace) {
   };
 }
 
+/**
+ * Returns the stack frame of an event with one-based line and column numbers.
+ * CPU samples store zero-based positions, or -1 if the position is unknown.
+ */
+export function eventStackFrame(
+  engine: LoadedTrace['engine'],
+  event: RendererThread['entries'][number],
+) {
+  const frame = engine.Extras.TraceTree.eventStackFrame(event);
+  if (!frame || !engine.Types.Events.isProfileCall(event)) return frame;
+  const { lineNumber, columnNumber } = frame;
+  return {
+    ...frame,
+    lineNumber: lineNumber < 0 ? undefined : lineNumber + 1,
+    columnNumber: columnNumber < 0 ? undefined : columnNumber + 1,
+  };
+}
+
 export function getNavigationId(navigation: InsightSet['navigation']): string | undefined {
   const args = navigation?.args;
   if (args && 'data' in args) return args.data?.navigationId;

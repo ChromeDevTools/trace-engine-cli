@@ -17,6 +17,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { describe } from 'node:test';
+import { extractFind } from '../../src/engine/extractors/find.js';
 import { extractTasks } from '../../src/engine/extractors/tasks.js';
 import { loadTraceFromFile, parseTraceJson } from '../../src/engine/loader.js';
 
@@ -142,5 +143,72 @@ describe('Tasks Extractor', () => {
 
     const bottomUp = extractTasks(loaded, { tree: 'bottom-up', top: 1, urlOnly: true });
     assert.equal(bottomUp.tasks[0]?.functionName, 'bootApp');
+  });
+
+  test('reports one-based line and column numbers for CPU samples', async (t) => {
+    const fixture = path.resolve(import.meta.dirname, '../fixtures/navigation-cwv-trace.json');
+    const events = parseTraceJson(await readFile(fixture, 'utf8'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'trace-cli-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'sampled.json');
+    const profile = {
+      cat: 'disabled-by-default-v8.cpu_profiler',
+      ph: 'P',
+      pid: 100,
+      tid: 1,
+      id: '0x1',
+    };
+    const profileStart = {
+      ...profile,
+      name: 'Profile',
+      ts: 1405000,
+      args: { data: { startTime: 1405000 } },
+    };
+    const unknownPosition = { scriptId: '1', url: 'https://example.com/app.js' };
+    const callFrame = {
+      ...unknownPosition,
+      functionName: 'sampledFunction',
+      lineNumber: 0,
+      columnNumber: 7,
+    };
+    const profileChunk = {
+      ...profile,
+      name: 'ProfileChunk',
+      ts: 1465000,
+      args: {
+        data: {
+          cpuProfile: {
+            nodes: [
+              { id: 1, callFrame: { functionName: '(root)', scriptId: '0' } },
+              { id: 2, parent: 1, callFrame },
+              { id: 3, parent: 1, callFrame: { ...unknownPosition, functionName: 'unknown' } },
+            ],
+            samples: [2, 2, 3, 3],
+          },
+          timeDeltas: [5000, 30000, 10000, 10000],
+        },
+      },
+    };
+    await writeFile(file, JSON.stringify([...events, profileStart, profileChunk]));
+    const loaded = await loadTraceFromFile(file);
+
+    const list = extractTasks(loaded);
+    assert.equal(list.tasks[0].functionName, 'RunTask > sampledFunction');
+    assert.equal(list.tasks[0].lineNumber, 1);
+    assert.equal(list.tasks[0].columnNumber, 8);
+
+    const bottomUp = extractTasks(loaded, { tree: 'bottom-up' });
+    const task = bottomUp.tasks.find((item) => item.functionName === 'sampledFunction');
+    assert.equal(task?.lineNumber, 1);
+    assert.equal(task?.columnNumber, 8);
+
+    const found = extractFind(loaded, { functionName: 'sampledFunction' });
+    assert.equal(found.calls[0].lineNumber, 1);
+    assert.equal(found.calls[0].columnNumber, 8);
+
+    const unknown = extractFind(loaded, { functionName: 'unknown' });
+    assert.equal(unknown.totalCalls, 1);
+    assert.equal(unknown.calls[0].lineNumber, undefined);
+    assert.equal(unknown.calls[0].columnNumber, undefined);
   });
 });

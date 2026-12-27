@@ -14,7 +14,12 @@
 
 import { isEventInBounds, type TimeRange } from '../../utils/filter.js';
 import { microToMilli, milliToMicro, round } from '../../utils/units.js';
-import { getRendererThread, MISSING_CPU_SAMPLES, rendererCpuFilter } from '../helpers.js';
+import {
+  eventStackFrame,
+  getRendererThread,
+  MISSING_CPU_SAMPLES,
+  rendererCpuFilter,
+} from '../helpers.js';
 import type { LoadedTrace } from '../loader.js';
 import type { TaskItem, TasksResult } from '../types.js';
 
@@ -62,7 +67,7 @@ export function extractTasks(loadedTrace: LoadedTrace, options?: ExtractTasksOpt
   type TreeNode = InstanceType<typeof traceTree.Node>;
 
   function treeItem(node: TreeNode): TaskItem {
-    const frame = traceTree.eventStackFrame(node.event);
+    const frame = eventStackFrame(engine, node.event);
     // Bottom-up nodes are created in event end order. A recursive call can end before its caller.
     const firstTs = node.events.reduce<number>(
       (min, event) => Math.min(min, event.ts),
@@ -150,14 +155,14 @@ export function extractTasks(loadedTrace: LoadedTrace, options?: ExtractTasksOpt
 
     const node = entryToNode?.get(entry);
     let source = entry;
-    let frame = traceTree.eventStackFrame(entry);
+    let frame = eventStackFrame(engine, entry);
     if (node && !frame?.url) {
       let bestTime = -1;
       const pending = [...node.children];
       while (pending.length > 0) {
         const child = pending.pop();
         if (!child) break;
-        const childFrame = traceTree.eventStackFrame(child.entry);
+        const childFrame = eventStackFrame(engine, child.entry);
         const time = child.selfTime ?? child.entry.dur ?? 0;
         if (childFrame?.url && childFrame.functionName && time > bestTime) {
           source = child.entry;
@@ -169,7 +174,7 @@ export function extractTasks(loadedTrace: LoadedTrace, options?: ExtractTasksOpt
 
       if (source === entry && !frame?.functionName && node.children[0]) {
         source = node.children[0].entry;
-        frame = traceTree.eventStackFrame(source);
+        frame = eventStackFrame(engine, source);
       }
     }
 
