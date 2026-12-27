@@ -13,10 +13,12 @@
 // limitations under the License.
 
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test, { describe } from 'node:test';
 import { extractFind } from '../../src/engine/extractors/find.js';
-import { loadTraceFromFile } from '../../src/engine/loader.js';
+import { loadTraceFromFile, parseTraceJson } from '../../src/engine/loader.js';
 
 describe('Find Extractor', () => {
   test('finds matching function calls and returns occurrence telemetry', async () => {
@@ -91,5 +93,49 @@ describe('Find Extractor', () => {
     assert.equal(result.calls[0].columnNumber, 8);
     assert.ok(result.intervals);
     assert.ok(result.intervals.length > 0);
+  });
+
+  test('counts the time of nested matching calls once in the total duration', async (t) => {
+    const fixture = path.resolve(import.meta.dirname, '../fixtures/navigation-cwv-trace.json');
+    const events = parseTraceJson(await readFile(fixture, 'utf8'));
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'trace-cli-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const recursive = path.join(dir, 'recursive.json');
+    const call = {
+      name: 'FunctionCall',
+      cat: 'devtools.timeline',
+      ph: 'X',
+      pid: 100,
+      tid: 1,
+      args: {
+        data: {
+          functionName: 'bootApp',
+          url: 'https://example.com/app.js',
+          scriptId: '1',
+          lineNumber: 42,
+          columnNumber: 8,
+        },
+      },
+    };
+    await writeFile(
+      recursive,
+      JSON.stringify([
+        ...events,
+        { ...call, ts: 1415000, dur: 50000 },
+        { ...call, ts: 1425000, dur: 30000 },
+      ]),
+    );
+
+    const result = extractFind(await loadTraceFromFile(recursive), { functionName: 'bootApp' });
+
+    assert.equal(result.totalCalls, 3);
+    assert.equal(result.totalDurationMs, 70);
+    assert.equal(result.avgDurationMs, 50);
+    assert.equal(result.calls[1].durationMs, 50);
+    assert.equal(result.calls[2].durationMs, 30);
+    assert.equal(
+      result.intervals?.reduce((sum, interval) => sum + interval.totalDurationMs, 0),
+      70,
+    );
   });
 });
